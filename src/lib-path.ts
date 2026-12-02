@@ -12,7 +12,10 @@ export interface LoadLibraryOptions {
   embedded?: string;
   /** Directory of installed libraries. Default: `~/.flowscripter/lib`. */
   installDir?: string;
-  /** Directory of a local release build. Default: `target/release` relative to the working directory. */
+  /**
+   * Directory of a local release build, for local development. Only searched when set, and a
+   * relative path is resolved to an absolute one first.
+   */
   releaseDir?: string;
 }
 
@@ -33,8 +36,8 @@ async function download(url: string, destination: string): Promise<void> {
 }
 
 /**
- * Locates the native library, trying in order: the embedded asset, a local release build,
- * the installed copy and finally a download into the install directory.
+ * Locates the native library, trying in order: the embedded asset, a local release build (only
+ * when `releaseDir` is set), the installed copy and finally a download into the install directory.
  *
  * @throws LibraryNotFoundError naming every candidate tried if the library cannot be found.
  */
@@ -49,7 +52,9 @@ export async function getLibPath(
   );
   const candidates = [
     options.embedded,
-    path.join(options.releaseDir ?? path.join("target", "release"), fullLibName),
+    options.releaseDir === undefined
+      ? undefined
+      : path.join(path.resolve(options.releaseDir), fullLibName),
     installedLibPath,
   ].filter((candidate): candidate is string => candidate !== undefined);
 

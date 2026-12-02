@@ -75,7 +75,7 @@ Generate HTML API Documentation:
 `getLibPath(libName, options)` and `loadLibrary(libName, symbols, options)` look for the library file in this order and use the first hit:
 
 1. `options.embedded`: an embedded asset path (from `import x from "./lib.so" with { type: "file" }`), so compiled hosts need no download
-2. a local release build: `target/release` relative to the working directory (override with `options.releaseDir`)
+2. a local release build in `options.releaseDir`, only when it is set: this is opt-in for local development, and a relative path is resolved to an absolute one first. The working directory is never searched otherwise
 3. the installed copy in `~/.flowscripter/lib` (override with `options.installDir`)
 4. a download from `options.baseUri` into the install directory (skipped if `baseUri` is not set)
 

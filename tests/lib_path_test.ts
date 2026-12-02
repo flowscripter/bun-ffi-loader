@@ -91,6 +91,33 @@ describe("getLibPath", () => {
     expect(error.message).toContain(embedded);
   });
 
+  test("never checks the working directory when releaseDir is not set", async () => {
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+      await place(path.join(dir, "target", "release", localName));
+      const error = await getLibPath(libName, { installDir }).catch((e) => e);
+      expect(error).toBeInstanceOf(LibraryNotFoundError);
+      expect(error.candidates).toEqual([path.join(installDir, localName)]);
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+
+  test("resolves a relative releaseDir to an absolute path", async () => {
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const built = path.join(releaseDir, localName);
+      await place(built);
+      const found = await getLibPath(libName, { releaseDir: "release", installDir });
+      expect(found).toBe(path.join(process.cwd(), "release", localName));
+      expect(path.isAbsolute(found)).toBe(true);
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+
   test("throws with the URL and leaves nothing behind when the download fails", async () => {
     const error = await getLibPath("missing_lib", {
       releaseDir,
