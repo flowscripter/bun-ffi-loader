@@ -17,15 +17,27 @@ let installDir: string;
 let requests: string[];
 let server: ReturnType<typeof Bun.serve>;
 let baseUri: string;
+let shasums: Map<string, string>;
+
+const sha256 = (data: string) => new Bun.CryptoHasher("sha256").update(data).digest("hex");
+const remoteDigest = sha256("remote");
 
 beforeAll(() => {
   requests = [];
+  shasums = new Map();
   server = Bun.serve({
     port: 0,
     fetch(req) {
       const pathname = new URL(req.url).pathname;
       if (!pathname.startsWith("/releases/")) return new Response("nope", { status: 404 });
-      requests.push(pathname.slice("/releases/".length));
+      const name = pathname.slice("/releases/".length);
+      requests.push(name);
+      if (name.endsWith(".shasum")) {
+        const content = shasums.get(name);
+        return content === undefined
+          ? new Response("nope", { status: 404 })
+          : new Response(content);
+      }
       return new Response("remote");
     },
   });
@@ -40,6 +52,7 @@ beforeEach(async () => {
   releaseDir = path.join(dir, "release");
   installDir = path.join(dir, "install");
   requests.length = 0;
+  shasums.clear();
 });
 
 afterEach(() => rm(dir, { recursive: true, force: true }));
@@ -147,5 +160,119 @@ describe("getLibPath", () => {
     }).catch((e) => e);
     expect(error).toBeInstanceOf(LibraryNotFoundError);
     expect(error.cause).toBeDefined();
+  });
+
+  test("skips the release dir when releaseDir is null", async () => {
+    await place(path.join(releaseDir, localName));
+    const installed = path.join(installDir, localName);
+    await place(installed);
+    expect(await getLibPath(libName, { releaseDir: null, installDir })).toBe(installed);
+    const error = await getLibPath(libName, { releaseDir: null, installDir: dir }).catch((e) => e);
+    expect(error.candidates).toEqual([path.join(dir, localName)]);
+  });
+});
+
+describe("getLibPath with verifySha256", () => {
+  const installed = () => path.join(installDir, localName);
+
+  test("installs a download whose digest matches and stores its .shasum", async () => {
+    shasums.set(`${remoteName}.shasum`, `${remoteDigest}  ${remoteName}\n`);
+    expect(await getLibPath(libName, { installDir, baseUri, verifySha256: true })).toBe(
+      installed(),
+    );
+    expect(requests).toEqual([`${remoteName}.shasum`, remoteName]);
+    expect(await Bun.file(installed()).text()).toBe("remote");
+    expect(await Bun.file(`${installed()}.shasum`).text()).toBe(`${remoteDigest}  ${localName}\n`);
+    expect((await readdir(installDir)).sort()).toEqual([localName, `${localName}.shasum`]);
+  });
+
+  test("uses a verified installed copy without downloading", async () => {
+    await mkdir(installDir, { recursive: true });
+    await Bun.write(installed(), "remote");
+    await Bun.write(`${installed()}.shasum`, `${remoteDigest}  ${localName}\n`);
+    expect(await getLibPath(libName, { installDir, baseUri, verifySha256: true })).toBe(
+      installed(),
+    );
+    expect(requests).toEqual([]);
+  });
+
+  test("throws and installs nothing when the downloaded digest does not match", async () => {
+    shasums.set(`${remoteName}.shasum`, sha256("something else"));
+    const error = await getLibPath(libName, { installDir, baseUri, verifySha256: true }).catch(
+      (e) => e,
+    );
+    expect(error).toBeInstanceOf(LibraryNotFoundError);
+    expect(error.cause.message).toContain("sha256 mismatch");
+    expect(await readdir(installDir)).toEqual([]);
+  });
+
+  test("downloads once more when the installed copy was tampered with", async () => {
+    shasums.set(`${remoteName}.shasum`, remoteDigest);
+    await mkdir(installDir, { recursive: true });
+    await Bun.write(installed(), "tampered");
+    await Bun.write(`${installed()}.shasum`, remoteDigest);
+    expect(await getLibPath(libName, { installDir, baseUri, verifySha256: true })).toBe(
+      installed(),
+    );
+    expect(requests).toEqual([`${remoteName}.shasum`, remoteName]);
+    expect(await Bun.file(installed()).text()).toBe("remote");
+  });
+
+  test("throws when the installed copy was tampered with and the download also fails", async () => {
+    shasums.set(`${remoteName}.shasum`, sha256("something else"));
+    await mkdir(installDir, { recursive: true });
+    await Bun.write(installed(), "tampered");
+    await Bun.write(`${installed()}.shasum`, remoteDigest);
+    const error = await getLibPath(libName, { installDir, baseUri, verifySha256: true }).catch(
+      (e) => e,
+    );
+    expect(error).toBeInstanceOf(LibraryNotFoundError);
+    expect(requests).toEqual([`${remoteName}.shasum`, remoteName]);
+  });
+
+  test("throws without loading a tampered installed copy when there is no baseUri", async () => {
+    await mkdir(installDir, { recursive: true });
+    await Bun.write(installed(), "tampered");
+    await Bun.write(`${installed()}.shasum`, remoteDigest);
+    const error = await getLibPath(libName, { installDir, verifySha256: true }).catch((e) => e);
+    expect(error).toBeInstanceOf(LibraryNotFoundError);
+    expect(error.cause.message).toContain("failed sha256 verification");
+  });
+
+  test("downloads again when the installed copy has no .shasum", async () => {
+    shasums.set(`${remoteName}.shasum`, remoteDigest);
+    await place(installed());
+    expect(await getLibPath(libName, { installDir, baseUri, verifySha256: true })).toBe(
+      installed(),
+    );
+    expect(requests).toEqual([`${remoteName}.shasum`, remoteName]);
+    expect(await Bun.file(installed()).text()).toBe("remote");
+  });
+
+  test("throws without downloading the library when the published .shasum is missing", async () => {
+    const error = await getLibPath(libName, { installDir, baseUri, verifySha256: true }).catch(
+      (e) => e,
+    );
+    expect(error).toBeInstanceOf(LibraryNotFoundError);
+    expect(error.cause.message).toContain("HTTP 404");
+    expect(requests).toEqual([`${remoteName}.shasum`]);
+    expect(await Bun.file(installed()).exists()).toBe(false);
+  });
+
+  test("throws when the published .shasum is not a digest", async () => {
+    shasums.set(`${remoteName}.shasum`, "not a digest");
+    const error = await getLibPath(libName, { installDir, baseUri, verifySha256: true }).catch(
+      (e) => e,
+    );
+    expect(error).toBeInstanceOf(LibraryNotFoundError);
+    expect(error.cause.message).toContain("Invalid shasum");
+  });
+
+  test("does not verify the embedded asset or the release build", async () => {
+    await place(embedded);
+    expect(await getLibPath(libName, { embedded, installDir, verifySha256: true })).toBe(embedded);
+    const built = path.join(releaseDir, localName);
+    await place(built);
+    expect(await getLibPath(libName, { releaseDir, installDir, verifySha256: true })).toBe(built);
   });
 });

@@ -20,5 +20,6 @@ bunx oxfmt --check
 
 `getLibPath` (`src/lib-path.ts`) tries, in order: `embedded`, `releaseDir`, the install dir (`~/.flowscripter/lib` by default), then a download from `baseUri`.
 
-- `releaseDir` is opt-in for local development. With no `releaseDir`, nothing under the working directory is checked (CWE-427).
+- `releaseDir` is opt-in for local development. With no `releaseDir` (or `releaseDir: null`), nothing under the working directory is checked (CWE-427).
 - A relative `releaseDir` is resolved to an absolute path before it is checked. Callers should pass an absolute path anchored to their own package, e.g. `path.join(import.meta.dir, "..", "target", "release")`.
+- `verifySha256: true` (off by default) checks downloaded and installed copies against `<asset>.shasum` published next to the release asset; the digest is stored beside the installed copy as `<lib>.shasum`. An installed copy that fails (or has no `.shasum`) is downloaded again once; a download that fails throws `LibraryNotFoundError`. Embedded and release-dir copies are not verified. Downloads and `.shasum` writes go through `writeAtomic` (temp file plus rename).

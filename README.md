@@ -75,13 +75,29 @@ Generate HTML API Documentation:
 `getLibPath(libName, options)` and `loadLibrary(libName, symbols, options)` look for the library file in this order and use the first hit:
 
 1. `options.embedded`: an embedded asset path (from `import x from "./lib.so" with { type: "file" }`), so compiled hosts need no download
-2. a local release build in `options.releaseDir`, only when it is set: this is opt-in for local development, and a relative path is resolved to an absolute one first. The working directory is never searched otherwise
+2. a local release build in `options.releaseDir`, only when it is set to a path: this is opt-in for local development, and a relative path is resolved to an absolute one first. `null` or leaving it unset skips this step, so a caller can decide itself whether to pass a dev build path. The working directory is never searched otherwise
 3. the installed copy in `~/.flowscripter/lib` (override with `options.installDir`)
 4. a download from `options.baseUri` into the install directory (skipped if `baseUri` is not set)
 
 The local file name is `lib<name>.so`, `lib<name>.dylib` or `<name>.dll`, based on the platform suffix reported by `bun:ffi`. The remote file name is `<arch>.so` on Linux, `<name>.<arch>.dll` on Windows and `lib<name>.dylib` on macOS, appended to `baseUri`.
 
 Downloads are written to a temporary file and renamed into place, so a failed download never leaves a partial library behind. If no candidate exists, a `LibraryNotFoundError` is thrown listing every candidate tried (`candidates`), with the download error as `cause`.
+
+### Sha256 Verification
+
+Set `options.verifySha256: true` to verify the library against the sha256 digest in the `<asset>.shasum` file published next to the release asset (`sha256sum` format, `<digest>  <name>`). It is off by default.
+
+- A download fetches `<asset>.shasum` first, checks the downloaded library against it before renaming it into place, and stores the digest beside it as `<installed name>.shasum`.
+- An installed copy is used only if it matches its stored `.shasum`. A mismatch or a missing `.shasum` downloads it again once, and if that download fails verification a `LibraryNotFoundError` is thrown. An unverified file is never returned.
+- A missing or malformed published `.shasum` throws without downloading the library.
+- The embedded asset and the release build are not verified.
+
+```typescript
+await loadLibrary("mylib", symbols, {
+  baseUri: "https://github.com/acme/mylib/releases/download/v1.0.0",
+  verifySha256: true,
+});
+```
 
 ### Handle Caching
 
