@@ -1,6 +1,6 @@
 import os from "node:os";
 import path from "node:path";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { suffix } from "bun:ffi";
 import { LibraryNotFoundError } from "./errors.ts";
 import { buildLocalLibName, buildRemoteLibName, buildRemoteUrl } from "./lib-name.ts";
@@ -19,13 +19,16 @@ export interface LoadLibraryOptions {
   releaseDir?: string | null;
   /**
    * Verify the installed and downloaded copies against the sha256 digest in the `<asset>.shasum`
-   * file published next to the release asset. An installed copy that fails verification is
-   * downloaded again once, and a download that fails verification throws. Default: `false`.
+   * file published next to the release asset. An installed copy is hashed once and then trusted
+   * while its size, mtime and inode match the `<lib>.verified` stamp. An installed copy that fails
+   * verification is downloaded again once, and a download that fails verification throws.
+   * Default: `false`.
    */
   verifySha256?: boolean;
 }
 
 export const SHASUM_SUFFIX = ".shasum";
+export const VERIFIED_SUFFIX = ".verified";
 
 /** Extracts the hex sha256 digest from `sha256sum` style content (`<digest>  <name>`). */
 export function parseShasum(content: string): string {
@@ -42,14 +45,42 @@ export async function sha256File(filePath: string): Promise<string> {
   return hasher.digest("hex");
 }
 
-/** True if the file matches the digest in its sibling `.shasum` file. */
+/** The `<size> <mtime ns> <inode>` line recorded in the `.verified` stamp. */
+async function statStamp(libPath: string): Promise<string> {
+  const stats = await stat(libPath, { bigint: true });
+  return `${stats.size} ${stats.mtimeNs} ${stats.ino}\n`;
+}
+
+/** Records the file's stat in its `.verified` stamp. Best effort: a failed write only costs a rehash. */
+async function writeStamp(libPath: string): Promise<void> {
+  try {
+    await writeAtomic(libPath + VERIFIED_SUFFIX, new Response(await statStamp(libPath)));
+  } catch {
+    // The next start hashes the file again.
+  }
+}
+
+/**
+ * True if the file matches the digest in its sibling `.shasum` file. The hash is skipped while the
+ * file's stat matches its `.verified` stamp, and the stamp is rewritten after a successful hash.
+ */
 async function isValid(libPath: string): Promise<boolean> {
   try {
+    const stamp = await Bun.file(libPath + VERIFIED_SUFFIX)
+      .text()
+      .catch(() => undefined);
+    if (stamp !== undefined && stamp === (await statStamp(libPath))) {
+      return true;
+    }
     const expected = parseShasum(await Bun.file(libPath + SHASUM_SUFFIX).text());
-    return (await sha256File(libPath)) === expected;
+    if ((await sha256File(libPath)) !== expected) {
+      return false;
+    }
   } catch {
     return false;
   }
+  await writeStamp(libPath);
+  return true;
 }
 
 async function fetchOk(url: string): Promise<Response> {
@@ -104,8 +135,9 @@ async function download(url: string, destination: string, verifySha256: boolean)
 /**
  * Locates the native library, trying in order: the embedded asset, a local release build (only
  * when `releaseDir` is set), the installed copy and finally a download into the install directory.
- * With `verifySha256`, the installed copy is used only if it matches its stored `.shasum`, and a
- * download is checked against the published `.shasum` before it is installed.
+ * With `verifySha256`, the installed copy is used only if it matches its stored `.shasum` (hashed
+ * once, then trusted while its `.verified` stat stamp matches), and a download is checked against
+ * the published `.shasum` before it is installed.
  *
  * @throws LibraryNotFoundError naming every candidate tried if the library cannot be found.
  */
@@ -156,6 +188,9 @@ export async function getLibPath(
   candidates.push(remotePath);
   try {
     await download(remotePath, installedLibPath, verifySha256);
+    if (verifySha256) {
+      await writeStamp(installedLibPath);
+    }
   } catch (cause) {
     throw new LibraryNotFoundError(libName, candidates, { cause });
   }

@@ -89,6 +89,7 @@ Set `options.verifySha256: true` to verify the library against the sha256 digest
 
 - A download fetches `<asset>.shasum` first, checks the downloaded library against it before renaming it into place, and stores the digest beside it as `<installed name>.shasum`.
 - An installed copy is used only if it matches its stored `.shasum`. A mismatch or a missing `.shasum` downloads it again once, and if that download fails verification a `LibraryNotFoundError` is thrown. An unverified file is never returned.
+- After a successful check, the installed copy's size, mtime (ns) and inode are written to a `<installed name>.verified` stamp. Later starts only `stat` the library and compare it with the stamp, and hash it again only when the stamp is missing or anything differs (then the stamp is rewritten, or the library is downloaded again once on a mismatch). This catches re-installs, partial writes, corruption and replaced files at the cost of one `stat` per start. It does not stop a deliberate attacker who rewrites the file and restores its mtime; anyone who can write the install directory can also edit the `.shasum` and the stamp.
 - A missing or malformed published `.shasum` throws without downloading the library.
 - The embedded asset and the release build are not verified.
 
