@@ -173,7 +173,7 @@ describe("getLibPath", () => {
 });
 
 describe("resolveInstallDir", () => {
-  const root = path.join(path.sep, "home", "user", ".mycli");
+  const root = path.resolve(path.sep, "home", "user", ".mycli");
   const defaultDir = path.join(os.homedir(), ".flowscripter", "lib");
 
   test("defaults to ~/.flowscripter/lib", () => {
