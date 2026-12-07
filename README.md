@@ -76,12 +76,29 @@ Generate HTML API Documentation:
 
 1. `options.embedded`: an embedded asset path (from `import x from "./lib.so" with { type: "file" }`), so compiled hosts need no download
 2. a local release build in `options.releaseDir`, only when it is set to a path: this is opt-in for local development, and a relative path is resolved to an absolute one first. `null` or leaving it unset skips this step, so a caller can decide itself whether to pass a dev build path. The working directory is never searched otherwise
-3. the installed copy in `~/.flowscripter/lib` (override with `options.installDir`)
+3. the installed copy in the install directory (see [Install Directory](#install-directory))
 4. a download from `options.baseUri` into the install directory (skipped if `baseUri` is not set)
 
 The local file name is `lib<name>.so`, `lib<name>.dylib` or `<name>.dll`, based on the platform suffix reported by `bun:ffi`. The remote file name is `<arch>.so` on Linux, `<name>.<arch>.dll` on Windows and `lib<name>.dylib` on macOS, appended to `baseUri`.
 
 Downloads are written to a temporary file and renamed into place, so a failed download never leaves a partial library behind. If no candidate exists, a `LibraryNotFoundError` is thrown listing every candidate tried (`candidates`), with the download error as `cause`.
+
+### Install Directory
+
+The install directory is chosen by `resolveInstallDir(options)`, which `getLibPath` and `loadLibrary` use:
+
+1. `options.installDir`, if set
+2. `<root>/lib`, when `options.moduleDir` is inside a package installed under `<root>/plugins/node_modules/` (scoped or not)
+3. `~/.flowscripter/lib` otherwise
+
+Pass `moduleDir: import.meta.dir` from a package that a CLI installs as a plugin. A CLI that installs plugins into `~/.mycli/plugins/node_modules` then gets its libraries in `~/.mycli/lib`, and each CLI keeps its own copies. Only the path is inspected. A checkout, a package in a project's own `node_modules`, a package nested inside another package's `node_modules`, and code compiled with `bun build --compile` (where `import.meta.dir` is the virtual `/$bunfs/root`) all use `~/.flowscripter/lib`. Code compiled into a host binary should be given `installDir` by the host, which can compute it with `resolveInstallDir({ moduleDir: <plugins node_modules path> })`.
+
+```typescript
+await loadLibrary("mylib", symbols, {
+  baseUri: "https://github.com/acme/mylib/releases/download/v1.0.0",
+  moduleDir: import.meta.dir,
+});
+```
 
 ### Sha256 Verification
 
