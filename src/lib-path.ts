@@ -10,8 +10,14 @@ export interface LoadLibraryOptions {
   baseUri?: string;
   /** Path of an embedded asset (e.g. from `import x from "./lib.so" with { type: "file" }`). */
   embedded?: string;
-  /** Directory of installed libraries. Default: `~/.flowscripter/lib`. */
+  /** Directory of installed libraries. Default: see {@link resolveInstallDir}. */
   installDir?: string;
+  /**
+   * Directory of the calling module, usually `import.meta.dir`. When the module is inside a package
+   * installed under `<root>/plugins/node_modules/`, the default install directory is `<root>/lib`.
+   * Ignored when `installDir` is set.
+   */
+  moduleDir?: string;
   /**
    * Directory of a local release build, for local development. Only searched when set to a
    * string, and a relative path is resolved to an absolute one first. `null` or `undefined` skips it.
@@ -25,6 +31,34 @@ export interface LoadLibraryOptions {
    * Default: `false`.
    */
   verifySha256?: boolean;
+}
+
+/**
+ * The install directory for the given options: `installDir` if set, otherwise `<root>/lib` when
+ * `moduleDir` is inside a package installed under `<root>/plugins/node_modules/`, otherwise
+ * `~/.flowscripter/lib`. Only the path is inspected, nothing is read from disk.
+ */
+export function resolveInstallDir(
+  options: Pick<LoadLibraryOptions, "installDir" | "moduleDir"> = {},
+): string {
+  if (options.installDir !== undefined) {
+    return options.installDir;
+  }
+  if (options.moduleDir !== undefined) {
+    let dir = path.resolve(options.moduleDir);
+    while (path.basename(dir) !== "node_modules") {
+      const parent = path.dirname(dir);
+      if (parent === dir) {
+        break;
+      }
+      dir = parent;
+    }
+    const holder = path.dirname(dir);
+    if (path.basename(dir) === "node_modules" && path.basename(holder) === "plugins") {
+      return path.join(path.dirname(holder), "lib");
+    }
+  }
+  return path.join(os.homedir(), ".flowscripter", "lib");
 }
 
 export const SHASUM_SUFFIX = ".shasum";
@@ -147,10 +181,7 @@ export async function getLibPath(
 ): Promise<string> {
   const verifySha256 = options.verifySha256 ?? false;
   const fullLibName = buildLocalLibName(libName, suffix);
-  const installedLibPath = path.join(
-    options.installDir ?? path.join(os.homedir(), ".flowscripter", "lib"),
-    fullLibName,
-  );
+  const installedLibPath = path.join(resolveInstallDir(options), fullLibName);
   const candidates = [
     options.embedded,
     options.releaseDir == null

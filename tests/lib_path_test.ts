@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readdir, rm, stat, utimes } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { suffix } from "bun:ffi";
-import { getLibPath, LibraryNotFoundError } from "../index.ts";
+import { getLibPath, LibraryNotFoundError, resolveInstallDir } from "../index.ts";
 import { buildLocalLibName, buildRemoteLibName } from "../src/lib-name.ts";
 
 const libName = "ffi_loader_test";
@@ -169,6 +169,67 @@ describe("getLibPath", () => {
     expect(await getLibPath(libName, { releaseDir: null, installDir })).toBe(installed);
     const error = await getLibPath(libName, { releaseDir: null, installDir: dir }).catch((e) => e);
     expect(error.candidates).toEqual([path.join(dir, localName)]);
+  });
+});
+
+describe("resolveInstallDir", () => {
+  const root = path.join(path.sep, "home", "user", ".mycli");
+  const defaultDir = path.join(os.homedir(), ".flowscripter", "lib");
+
+  test("defaults to ~/.flowscripter/lib", () => {
+    expect(resolveInstallDir()).toBe(defaultDir);
+    expect(resolveInstallDir({})).toBe(defaultDir);
+  });
+
+  test("uses <root>/lib for a package under <root>/plugins/node_modules", () => {
+    const pkg = path.join(root, "plugins", "node_modules", "my-plugin");
+    expect(resolveInstallDir({ moduleDir: pkg })).toBe(path.join(root, "lib"));
+    expect(resolveInstallDir({ moduleDir: path.join(pkg, "dist") })).toBe(path.join(root, "lib"));
+  });
+
+  test("uses <root>/lib for a scoped package under <root>/plugins/node_modules", () => {
+    const moduleDir = path.join(root, "plugins", "node_modules", "@acme", "my-plugin", "src");
+    expect(resolveInstallDir({ moduleDir })).toBe(path.join(root, "lib"));
+  });
+
+  test("uses <root>/lib for the plugins node_modules folder itself", () => {
+    const moduleDir = path.join(root, "plugins", "node_modules");
+    expect(resolveInstallDir({ moduleDir })).toBe(path.join(root, "lib"));
+  });
+
+  test("prefers installDir over moduleDir", () => {
+    const moduleDir = path.join(root, "plugins", "node_modules", "my-plugin");
+    expect(resolveInstallDir({ installDir: "/custom", moduleDir })).toBe("/custom");
+  });
+
+  test("falls back to the default outside plugins/node_modules", () => {
+    for (const moduleDir of [
+      path.join(path.sep, "projects", "my-plugin", "src"),
+      path.join(path.sep, "projects", "app", "node_modules", "my-plugin", "src"),
+      path.join(root, "plugins", "node_modules", "my-plugin", "node_modules", "dep"),
+      "/$bunfs/root",
+    ]) {
+      expect(resolveInstallDir({ moduleDir })).toBe(defaultDir);
+    }
+  });
+});
+
+describe("getLibPath with moduleDir", () => {
+  test("downloads into <root>/lib for a package under <root>/plugins/node_modules", async () => {
+    const moduleDir = path.join(dir, "plugins", "node_modules", "@acme", "my-plugin", "dist");
+    const installed = path.join(dir, "lib", localName);
+    expect(await getLibPath(libName, { moduleDir, baseUri })).toBe(installed);
+    expect(await Bun.file(installed).text()).toBe("remote");
+    expect(await getLibPath(libName, { moduleDir })).toBe(installed);
+    expect(requests).toEqual([remoteName]);
+  });
+
+  test("uses installDir over moduleDir", async () => {
+    const moduleDir = path.join(dir, "plugins", "node_modules", "my-plugin");
+    expect(await getLibPath(libName, { moduleDir, installDir, baseUri })).toBe(
+      path.join(installDir, localName),
+    );
+    expect(await Bun.file(path.join(dir, "lib", localName)).exists()).toBe(false);
   });
 });
 
