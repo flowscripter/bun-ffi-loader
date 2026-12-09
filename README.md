@@ -100,6 +100,27 @@ await loadLibrary("mylib", symbols, {
 });
 ```
 
+### Versioned Installs
+
+Set `options.version` (usually the calling package's bundled `package.json` version) to keep each library version in its own folder:
+
+- The installed copy is `<install dir>/<libName>/<version>/<file>` instead of `<install dir>/<file>`, so upgrading a package downloads its own release's library even when an older copy is installed.
+- After a download, the library's other version folders and any copy at the unversioned path (with its `.shasum` and `.verified` files) are removed. This is best effort: anything that can't be removed now, such as a DLL another process still has loaded on Windows, is left for a later install, and cleanup errors never fail the load. Other libraries in the install directory are never touched.
+- `loadLibrary` calls the installed copy's exported `version()` symbol and throws an error naming both versions if it doesn't match. `version()` takes no arguments and returns a pointer to a static NUL-terminated string (in Rust, `concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr()`). The embedded asset and the release build are not checked.
+- `version` must be a plain folder name (letters, digits, `.`, `+`, `_`, `-`), otherwise an error is thrown.
+
+Without `version`, nothing changes.
+
+```typescript
+import packageJson from "../package.json";
+
+await loadLibrary("mylib", symbols, {
+  baseUri: `https://github.com/acme/mylib/releases/download/v${packageJson.version}`,
+  moduleDir: import.meta.dir,
+  version: packageJson.version,
+});
+```
+
 ### Sha256 Verification
 
 Set `options.verifySha256: true` to verify the library against the sha256 digest in the `<asset>.shasum` file published next to the release asset (`sha256sum` format, `<digest>  <name>`). It is off by default.
