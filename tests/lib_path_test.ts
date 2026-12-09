@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, mkdir, readdir, rm, stat, utimes } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readdir, rm, stat, utimes } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { suffix } from "bun:ffi";
@@ -416,5 +416,100 @@ describe("getLibPath with verifySha256", () => {
     expect(requests).toEqual([`${remoteName}.shasum`, remoteName]);
     expect(await Bun.file(installed()).text()).toBe("remote");
     expect(await Bun.file(stamp()).text()).toBe(await statLine(installed()));
+  });
+});
+
+describe("getLibPath with version", () => {
+  const versioned = (version: string) => path.join(installDir, libName, version, localName);
+
+  test("downloads into <installDir>/<libName>/<version>/", async () => {
+    expect(await getLibPath(libName, { installDir, baseUri, version: "1.2.3" })).toBe(
+      versioned("1.2.3"),
+    );
+    expect(await Bun.file(versioned("1.2.3")).text()).toBe("remote");
+    expect(requests).toEqual([remoteName]);
+  });
+
+  test("uses the installed copy of that version without downloading", async () => {
+    await place(versioned("1.2.3"));
+    expect(await getLibPath(libName, { installDir, baseUri, version: "1.2.3" })).toBe(
+      versioned("1.2.3"),
+    );
+    expect(requests).toEqual([]);
+  });
+
+  test("downloads a new version even when an older one is installed", async () => {
+    await place(versioned("1.2.2"));
+    await place(path.join(installDir, localName));
+    expect(await getLibPath(libName, { installDir, baseUri, version: "1.2.3" })).toBe(
+      versioned("1.2.3"),
+    );
+    expect(requests).toEqual([remoteName]);
+  });
+
+  test("removes the other versions and the unversioned copy after a download", async () => {
+    await place(versioned("1.2.1"));
+    await place(versioned("1.2.2"));
+    for (const extension of ["", ".shasum", ".verified"]) {
+      await place(path.join(installDir, localName + extension));
+    }
+    const otherLib = buildLocalLibName("other_lib", suffix);
+    await place(path.join(installDir, otherLib));
+    await place(path.join(installDir, "other_lib", "1.2.2", otherLib));
+
+    await getLibPath(libName, { installDir, baseUri, version: "1.2.3" });
+
+    expect(await readdir(path.join(installDir, libName))).toEqual(["1.2.3"]);
+    expect((await readdir(installDir)).sort()).toEqual([libName, otherLib, "other_lib"].sort());
+    expect(await Bun.file(path.join(installDir, "other_lib", "1.2.2", otherLib)).exists()).toBe(
+      true,
+    );
+  });
+
+  test("leaves the other copies alone when the installed version is used", async () => {
+    await place(versioned("1.2.2"));
+    await place(versioned("1.2.3"));
+    await getLibPath(libName, { installDir, baseUri, version: "1.2.3" });
+    expect((await readdir(path.join(installDir, libName))).sort()).toEqual(["1.2.2", "1.2.3"]);
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "still returns the library when an old copy cannot be removed",
+    async () => {
+      const locked = path.join(installDir, libName, "1.2.2", "locked");
+      await place(path.join(locked, localName));
+      await chmod(locked, 0o555);
+      try {
+        expect(await getLibPath(libName, { installDir, baseUri, version: "1.2.3" })).toBe(
+          versioned("1.2.3"),
+        );
+        expect(await Bun.file(path.join(locked, localName)).exists()).toBe(true);
+      } finally {
+        await chmod(locked, 0o755);
+      }
+    },
+  );
+
+  test("rejects a version that is not a plain folder name", async () => {
+    for (const version of ["", "..", "../1.0.0", "1.0.0/x", "1.0.0\\x"]) {
+      await expect(getLibPath(libName, { installDir, baseUri, version })).rejects.toThrow(
+        "Invalid version",
+      );
+    }
+    expect(requests).toEqual([]);
+  });
+
+  test("uses the moduleDir install folder", async () => {
+    const moduleDir = path.join(dir, "plugins", "node_modules", "my-plugin");
+    expect(await getLibPath(libName, { moduleDir, baseUri, version: "1.2.3" })).toBe(
+      path.join(dir, "lib", libName, "1.2.3", localName),
+    );
+  });
+
+  test("does not use the version for the embedded asset or the release build", async () => {
+    await place(path.join(releaseDir, localName));
+    expect(await getLibPath(libName, { releaseDir, installDir, baseUri, version: "1.2.3" })).toBe(
+      path.join(releaseDir, localName),
+    );
   });
 });

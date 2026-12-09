@@ -1,6 +1,6 @@
 import os from "node:os";
 import path from "node:path";
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { suffix } from "bun:ffi";
 import { LibraryNotFoundError } from "./errors.ts";
 import { buildLocalLibName, buildRemoteLibName, buildRemoteUrl } from "./lib-name.ts";
@@ -31,6 +31,14 @@ export interface LoadLibraryOptions {
    * Default: `false`.
    */
   verifySha256?: boolean;
+  /**
+   * Version of the library the caller expects, usually the calling package's bundled
+   * `package.json` version. When set, the library is installed to
+   * `<installDir>/<libName>/<version>/` instead of `<installDir>/`, and after a download the
+   * library's other version folders and any unversioned copy are removed (best effort).
+   * {@link loadLibrary} also checks that an installed copy's exported `version()` returns it.
+   */
+  version?: string;
 }
 
 /**
@@ -166,22 +174,52 @@ async function download(url: string, destination: string, verifySha256: boolean)
   );
 }
 
+const VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z.+_-]*$/;
+
 /**
- * Locates the native library, trying in order: the embedded asset, a local release build (only
- * when `releaseDir` is set), the installed copy and finally a download into the install directory.
- * With `verifySha256`, the installed copy is used only if it matches its stored `.shasum` (hashed
- * once, then trusted while its `.verified` stat stamp matches), and a download is checked against
- * the published `.shasum` before it is installed.
- *
- * @throws LibraryNotFoundError naming every candidate tried if the library cannot be found.
+ * Removes the library's other version folders and its unversioned copy from the install directory.
+ * Best effort: anything that can't be removed now (for example a DLL still loaded by another
+ * process) is left for a later install.
  */
-export async function getLibPath(
+async function removeOtherCopies(
+  installDir: string,
+  libName: string,
+  version: string,
+  fullLibName: string,
+): Promise<void> {
+  const libDir = path.join(installDir, libName);
+  const versions = await readdir(libDir).catch(() => [] as string[]);
+  const targets = [
+    ...versions.filter((entry) => entry !== version).map((entry) => path.join(libDir, entry)),
+    ...["", SHASUM_SUFFIX, VERIFIED_SUFFIX].map((s) => path.join(installDir, fullLibName + s)),
+  ];
+  await Promise.all(
+    targets.map((target) => rm(target, { recursive: true, force: true }).catch(() => undefined)),
+  );
+}
+
+/** The resolved library file, and whether it is the copy in the install directory. */
+export interface ResolvedLib {
+  path: string;
+  installed: boolean;
+}
+
+/** {@link getLibPath}, also reporting whether the result is the installed copy. */
+export async function resolveLib(
   libName: string,
   options: LoadLibraryOptions = {},
-): Promise<string> {
+): Promise<ResolvedLib> {
   const verifySha256 = options.verifySha256 ?? false;
+  const { version } = options;
+  if (version !== undefined && !VERSION_PATTERN.test(version)) {
+    throw new Error(`Invalid version "${version}" for native library "${libName}"`);
+  }
   const fullLibName = buildLocalLibName(libName, suffix);
-  const installedLibPath = path.join(resolveInstallDir(options), fullLibName);
+  const installDir = resolveInstallDir(options);
+  const installedLibPath =
+    version === undefined
+      ? path.join(installDir, fullLibName)
+      : path.join(installDir, libName, version, fullLibName);
   const candidates = [
     options.embedded,
     options.releaseDir == null
@@ -191,7 +229,7 @@ export async function getLibPath(
 
   for (const candidate of candidates) {
     if (await Bun.file(candidate).exists()) {
-      return candidate;
+      return { path: candidate, installed: false };
     }
   }
 
@@ -199,7 +237,7 @@ export async function getLibPath(
   let installedError: Error | undefined;
   if (await Bun.file(installedLibPath).exists()) {
     if (!verifySha256 || (await isValid(installedLibPath))) {
-      return installedLibPath;
+      return { path: installedLibPath, installed: true };
     }
     installedError = new Error(`${installedLibPath} failed sha256 verification`);
   }
@@ -225,5 +263,25 @@ export async function getLibPath(
   } catch (cause) {
     throw new LibraryNotFoundError(libName, candidates, { cause });
   }
-  return installedLibPath;
+  if (version !== undefined) {
+    await removeOtherCopies(installDir, libName, version, fullLibName);
+  }
+  return { path: installedLibPath, installed: true };
+}
+
+/**
+ * Locates the native library, trying in order: the embedded asset, a local release build (only
+ * when `releaseDir` is set), the installed copy and finally a download into the install directory.
+ * With `verifySha256`, the installed copy is used only if it matches its stored `.shasum` (hashed
+ * once, then trusted while its `.verified` stat stamp matches), and a download is checked against
+ * the published `.shasum` before it is installed. With `version`, the installed copy lives in
+ * `<installDir>/<libName>/<version>/`, and a download removes the library's other installed copies.
+ *
+ * @throws LibraryNotFoundError naming every candidate tried if the library cannot be found.
+ */
+export async function getLibPath(
+  libName: string,
+  options: LoadLibraryOptions = {},
+): Promise<string> {
+  return (await resolveLib(libName, options)).path;
 }

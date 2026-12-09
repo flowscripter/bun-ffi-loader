@@ -2,19 +2,26 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { FFIType } from "bun:ffi";
+import { FFIType, suffix } from "bun:ffi";
 import { LibraryNotFoundError, loadLibrary } from "../index.ts";
+import { buildLocalLibName } from "../src/lib-name.ts";
 import { createLoadLibrary } from "../src/load-library.ts";
 
 let dir: string;
 let embedded: string;
 let opened: string[];
 let closed: number;
+let reportedVersion: string;
 
 const fakeOpen = ((file: string, symbols: object) => {
   opened.push(file);
   return {
-    symbols: Object.fromEntries(Object.keys(symbols).map((name) => [name, () => name])),
+    symbols: Object.fromEntries(
+      Object.keys(symbols).map((name) => [
+        name,
+        name === "version" ? () => reportedVersion : () => name,
+      ]),
+    ),
     close: () => {
       closed++;
     },
@@ -27,6 +34,7 @@ beforeEach(async () => {
   await Bun.write(embedded, "x");
   opened = [];
   closed = 0;
+  reportedVersion = "1.2.3";
 });
 
 afterEach(() => rm(dir, { recursive: true, force: true }));
@@ -89,6 +97,52 @@ describe("loadLibrary", () => {
     fail = false;
     await load("a", symbols, { embedded });
     expect(opened).toEqual([embedded]);
+  });
+});
+
+describe("loadLibrary with version", () => {
+  let installDir: string;
+  let installed: string;
+
+  beforeEach(async () => {
+    installDir = path.join(dir, "install");
+    installed = path.join(installDir, "a", "1.2.3", buildLocalLibName("a", suffix));
+    await Bun.write(installed, "x");
+  });
+
+  test("opens an installed copy whose version() matches", async () => {
+    const load = createLoadLibrary(fakeOpen);
+    const lib = await load("a", symbols, { installDir, version: "1.2.3" });
+    expect(opened).toEqual([installed]);
+    expect(lib.symbols.add(1, 2)).toBe("add" as never);
+    expect(closed).toBe(0);
+  });
+
+  test("throws naming both versions and closes the library on a mismatch", async () => {
+    reportedVersion = "1.2.2";
+    const load = createLoadLibrary(fakeOpen);
+    await expect(load("a", symbols, { installDir, version: "1.2.3" })).rejects.toThrow(
+      `Native library "a" at ${installed} reports version 1.2.2, expected 1.2.3`,
+    );
+    expect(closed).toBe(1);
+  });
+
+  test("does not check the embedded asset", async () => {
+    reportedVersion = "0.0.0";
+    const seen: string[][] = [];
+    const load = createLoadLibrary(((file: string, s: Record<string, never>) => {
+      seen.push(Object.keys(s));
+      return fakeOpen(file, s);
+    }) as Parameters<typeof createLoadLibrary>[0]);
+    await load("a", symbols, { embedded, installDir, version: "1.2.3" });
+    expect(seen).toEqual([["add"]]);
+  });
+
+  test("does not check without a version", async () => {
+    reportedVersion = "0.0.0";
+    const load = createLoadLibrary(fakeOpen);
+    await load("a", symbols, { installDir: path.join(installDir, "a", "1.2.3") });
+    expect(opened).toEqual([installed]);
   });
 });
 
