@@ -1,6 +1,6 @@
 {
   "name": "@flowscripter/bun-ffi-loader",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Resolve, download and load native libraries via Bun FFI",
   "keywords": [
     "bun",
