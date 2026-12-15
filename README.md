@@ -81,11 +81,11 @@ Generate HTML API Documentation:
 
 The local file name is `lib<name>.so`, `lib<name>.dylib` or `<name>.dll`, based on the platform suffix reported by `bun:ffi`. The remote file name is `<arch>.so` on Linux, `<name>.<arch>.dll` on Windows and `lib<name>.dylib` on macOS, appended to `baseUri`.
 
-Downloads are written to a temporary file and renamed into place, so a failed download never leaves a partial library behind. If no candidate exists, a `LibraryNotFoundError` is thrown listing every candidate tried (`candidates`), with the download error as `cause`.
+Downloads are written to a temporary file and renamed into place, so a failed download never leaves a partial library behind. If no candidate exists, a [`LibraryNotFoundError`](https://flowscripter.github.io/bun-ffi-loader/classes/LibraryNotFoundError.html) is thrown listing every candidate tried (`candidates`), with the download error as `cause`.
 
 ### Install Directory
 
-The install directory is chosen by `resolveInstallDir(options)`, which `getLibPath` and `loadLibrary` use:
+The install directory is chosen by `resolveInstallDir(options)`, which [`getLibPath`](https://flowscripter.github.io/bun-ffi-loader/functions/getLibPath.html) and [`loadLibrary`](https://flowscripter.github.io/bun-ffi-loader/variables/loadLibrary.html) use:
 
 1. `options.installDir`, if set
 2. `<root>/lib`, when `options.moduleDir` is inside a package installed under `<root>/plugins/node_modules/` (scoped or not)
@@ -106,7 +106,7 @@ Set `options.version` (usually the calling package's bundled `package.json` vers
 
 - The installed copy is `<install dir>/<libName>/<version>/<file>` instead of `<install dir>/<file>`, so upgrading a package downloads its own release's library even when an older copy is installed.
 - After a download, the library's other version folders and any copy at the unversioned path (with its `.shasum` and `.verified` files) are removed. This is best effort: anything that can't be removed now, such as a DLL another process still has loaded on Windows, is left for a later install, and cleanup errors never fail the load. Other libraries in the install directory are never touched.
-- `loadLibrary` calls the installed copy's exported `version()` symbol and throws an error naming both versions if it doesn't match. `version()` takes no arguments and returns a pointer to a static NUL-terminated string (in Rust, `concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr()`). The embedded asset and the release build are not checked.
+- [`loadLibrary`](https://flowscripter.github.io/bun-ffi-loader/variables/loadLibrary.html) calls the installed copy's exported `version()` symbol and throws an error naming both versions if it doesn't match. `version()` takes no arguments and returns a pointer to a static NUL-terminated string (in Rust, `concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr()`). The embedded asset and the release build are not checked.
 - `version` must be a plain folder name (letters, digits, `.`, `+`, `_`, `-`), otherwise an error is thrown.
 
 Without `version`, nothing changes.
@@ -126,7 +126,7 @@ await loadLibrary("mylib", symbols, {
 Set `options.verifySha256: true` to verify the library against the sha256 digest in the `<asset>.shasum` file published next to the release asset (`sha256sum` format, `<digest>  <name>`). It is off by default.
 
 - A download fetches `<asset>.shasum` first, checks the downloaded library against it before renaming it into place, and stores the digest beside it as `<installed name>.shasum`.
-- An installed copy is used only if it matches its stored `.shasum`. A mismatch or a missing `.shasum` downloads it again once, and if that download fails verification a `LibraryNotFoundError` is thrown. An unverified file is never returned.
+- An installed copy is used only if it matches its stored `.shasum`. A mismatch or a missing `.shasum` downloads it again once, and if that download fails verification a [`LibraryNotFoundError`](https://flowscripter.github.io/bun-ffi-loader/classes/LibraryNotFoundError.html) is thrown. An unverified file is never returned.
 - After a successful check, the installed copy's size, mtime (ns) and inode are written to a `<installed name>.verified` stamp. Later starts only `stat` the library and compare it with the stamp, and hash it again only when the stamp is missing or anything differs (then the stamp is rewritten, or the library is downloaded again once on a mismatch). This catches re-installs, partial writes, corruption and replaced files at the cost of one `stat` per start. It does not stop a deliberate attacker who rewrites the file and restores its mtime; anyone who can write the install directory can also edit the `.shasum` and the stamp.
 - A missing or malformed published `.shasum` throws without downloading the library.
 - The embedded asset and the release build are not verified.
@@ -140,7 +140,7 @@ await loadLibrary("mylib", symbols, {
 
 ### Handle Caching
 
-`loadLibrary` returns the `Library` from `bun:ffi` with typed `symbols` and a `close()` function. One handle is held per `libName` for the process, and later calls return it regardless of the `symbols` or `options` passed. Concurrent calls share a single open. A failed resolve, download or open is not cached, so a retry works. Calling `close()` removes the handle from the cache so a later `loadLibrary` reopens the library, and a repeated `close()` is a no-op.
+[`loadLibrary`](https://flowscripter.github.io/bun-ffi-loader/variables/loadLibrary.html) returns the `Library` from `bun:ffi` with typed `symbols` and a `close()` function. One handle is held per `libName` for the process, and later calls return it regardless of the `symbols` or `options` passed. Concurrent calls share a single open. A failed resolve, download or open is not cached, so a retry works. Calling `close()` removes the handle from the cache so a later [`loadLibrary`](https://flowscripter.github.io/bun-ffi-loader/variables/loadLibrary.html) reopens the library, and a repeated `close()` is a no-op.
 
 ### API
 
