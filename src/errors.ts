@@ -6,7 +6,10 @@ export class LibraryNotFoundError extends Error {
   readonly candidates: string[];
 
   constructor(libName: string, candidates: string[], options?: ErrorOptions) {
-    super(`Native library "${libName}" not found. Tried: ${candidates.join(", ")}`, options);
+    super(
+      `Native library "${libName}" not found. Tried: ${candidates.join(", ")}`,
+      options,
+    );
     this.name = "LibraryNotFoundError";
     this.libName = libName;
     this.candidates = candidates;
