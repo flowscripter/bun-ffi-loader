@@ -146,6 +146,41 @@ await loadLibrary("mylib", symbols, {
 });
 ```
 
+### Provenance Verification
+
+Set `options.verifyProvenance` to verify a download against the Sigstore provenance bundle `<asset>.sigstore.json` that the release workflow publishes next to each binary asset. It is off by default.
+
+```typescript
+await loadLibrary("mylib", symbols, {
+  baseUri: "https://github.com/acme/mylib/releases/download/v1.0.0",
+  verifyProvenance: {
+    repository: "acme/mylib",
+    workflow: "acme/mylib/.github/workflows/release.yml",
+  },
+});
+```
+
+A download fetches the bundle first, then the library, and installs it only when all of these hold:
+
+- The bundle's signature, certificate chain and transparency log entry verify against Sigstore's public-good trust root, which ships with this package as `src/trusted_root.json`.
+- The certificate was issued to GitHub Actions (`https://token.actions.githubusercontent.com`) and its Source Repository URI is `https://github.com/<repository>`.
+- When `workflow` is set, its Build Signer URI without the `@<ref>` is `https://github.com/<workflow>`. For flowscripter repos the signer is the reusable release workflow, so they pass `flowscripter/.github/.github/workflows/<file>.yml`, not their own workflow.
+- The library's sha256 is one of the digests the in-toto statement attests.
+
+Anything else, including a missing bundle or a failed fetch, throws a [`LibraryNotFoundError`](https://flowscripter.github.io/bun-ffi-loader/classes/LibraryNotFoundError.html) with the reason as `cause` and installs nothing. There is no fallback to `.shasum`.
+
+The attested digest is stored as `<installed name>.shasum`, so installed copies are checked exactly as in [Sha256 Verification](#sha256-verification): offline, and only rehashed when the `.verified` stamp differs. `verifyProvenance` implies that check, and `verifySha256` is ignored when both are set. Verification needs no network access beyond `baseUri`, and only on download. The verifier (`@sigstore/verify`) is loaded only when the option is set.
+
+Not checked:
+
+- The embedded asset and the release build.
+- The release tag. The release workflows run on `main` and create the tag during the run, so the certificate's ref is `refs/heads/main`.
+- Downgrades to an older, validly signed release. Use `version` (see [Versioned Installs](#versioned-installs)), whose `version()` check refuses a library from another release.
+- Attestations from GitHub's private Sigstore instance (private repositories).
+- `.shasum` files, which aren't attested.
+
+The bundled trust root comes from `targets/trusted_root.json` in [sigstore/root-signing](https://github.com/sigstore/root-signing) at commit `92988b212293232e4821a54d5dcf89029d80ad4b`. When Sigstore rotates a Fulcio or Rekor key or adds a log, new bundles fail to verify until this package ships a refreshed root. Installed copies keep working.
+
 ### Handle Caching
 
 [`loadLibrary`](https://flowscripter.github.io/bun-ffi-loader/variables/loadLibrary.html) returns the `Library` from `bun:ffi` with typed `symbols` and a `close()` function. One handle is held per `libName` for the process, and later calls return it regardless of the `symbols` or `options` passed. Concurrent calls share a single open. A failed resolve, download or open is not cached, so a retry works. Calling `close()` removes the handle from the cache so a later [`loadLibrary`](https://flowscripter.github.io/bun-ffi-loader/variables/loadLibrary.html) reopens the library, and a repeated `close()` is a no-op.
