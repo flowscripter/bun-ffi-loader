@@ -12,8 +12,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 bun install
 bun test
 bunx tsc --noEmit
-bunx oxlint index.ts src/ tests/
-bunx oxfmt --check
+bun fmt
+bun fmt --check
+bun lint --max-warnings=0 index.ts src/ tests/
 ```
 
 ## Library Lookup

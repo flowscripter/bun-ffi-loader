@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { buildLocalLibName, buildRemoteLibName, buildRemoteUrl } from "../src/lib-name.ts";
+import {
+  buildLocalLibName,
+  buildRemoteLibName,
+  buildRemoteUrl,
+} from "../src/lib-name.ts";
 
 describe("buildLocalLibName", () => {
   test("so and dylib get lib prefix", () => {
@@ -30,12 +34,19 @@ describe("buildRemoteLibName", () => {
 
 describe("buildRemoteUrl", () => {
   test("with and without trailing slash", () => {
-    const expected = "https://github.com/org/repo/releases/download/v1.0/x64.so";
-    expect(buildRemoteUrl("https://github.com/org/repo/releases/download/v1.0", "x64.so")).toBe(
-      expected,
-    );
-    expect(buildRemoteUrl("https://github.com/org/repo/releases/download/v1.0/", "x64.so")).toBe(
-      expected,
-    );
+    const expected =
+      "https://github.com/org/repo/releases/download/v1.0/x64.so";
+    expect(
+      buildRemoteUrl(
+        "https://github.com/org/repo/releases/download/v1.0",
+        "x64.so",
+      ),
+    ).toBe(expected);
+    expect(
+      buildRemoteUrl(
+        "https://github.com/org/repo/releases/download/v1.0/",
+        "x64.so",
+      ),
+    ).toBe(expected);
   });
 });

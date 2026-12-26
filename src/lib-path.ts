@@ -3,7 +3,11 @@ import path from "node:path";
 import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { suffix } from "bun:ffi";
 import { LibraryNotFoundError } from "./errors.ts";
-import { buildLocalLibName, buildRemoteLibName, buildRemoteUrl } from "./lib-name.ts";
+import {
+  buildLocalLibName,
+  buildRemoteLibName,
+  buildRemoteUrl,
+} from "./lib-name.ts";
 
 export interface LoadLibraryOptions {
   /** Release asset base URL used to download the library if it is not found locally. */
@@ -62,7 +66,10 @@ export function resolveInstallDir(
       dir = parent;
     }
     const holder = path.dirname(dir);
-    if (path.basename(dir) === "node_modules" && path.basename(holder) === "plugins") {
+    if (
+      path.basename(dir) === "node_modules" &&
+      path.basename(holder) === "plugins"
+    ) {
       return path.join(path.dirname(holder), "lib");
     }
   }
@@ -96,7 +103,10 @@ async function statStamp(libPath: string): Promise<string> {
 /** Records the file's stat in its `.verified` stamp. Best effort: a failed write only costs a rehash. */
 async function writeStamp(libPath: string): Promise<void> {
   try {
-    await writeAtomic(libPath + VERIFIED_SUFFIX, new Response(await statStamp(libPath)));
+    await writeAtomic(
+      libPath + VERIFIED_SUFFIX,
+      new Response(await statStamp(libPath)),
+    );
   } catch {
     // The next start hashes the file again.
   }
@@ -114,7 +124,9 @@ async function isValid(libPath: string): Promise<boolean> {
     if (stamp !== undefined && stamp === (await statStamp(libPath))) {
       return true;
     }
-    const expected = parseShasum(await Bun.file(libPath + SHASUM_SUFFIX).text());
+    const expected = parseShasum(
+      await Bun.file(libPath + SHASUM_SUFFIX).text(),
+    );
     if ((await sha256File(libPath)) !== expected) {
       return false;
     }
@@ -128,7 +140,9 @@ async function isValid(libPath: string): Promise<boolean> {
 async function fetchOk(url: string): Promise<Response> {
   const response = await fetch(url);
   if (!response.ok) {
-    throw new Error(`HTTP ${response.status} ${response.statusText} for ${url}`);
+    throw new Error(
+      `HTTP ${response.status} ${response.statusText} for ${url}`,
+    );
   }
   return response;
 }
@@ -150,7 +164,11 @@ async function writeAtomic(
   }
 }
 
-async function download(url: string, destination: string, verifySha256: boolean): Promise<void> {
+async function download(
+  url: string,
+  destination: string,
+  verifySha256: boolean,
+): Promise<void> {
   const expected = verifySha256
     ? parseShasum(await (await fetchOk(url + SHASUM_SUFFIX)).text())
     : undefined;
@@ -164,7 +182,9 @@ async function download(url: string, destination: string, verifySha256: boolean)
       : async (file) => {
           const actual = await sha256File(file);
           if (actual !== expected) {
-            throw new Error(`sha256 mismatch for ${url}: expected ${expected}, got ${actual}`);
+            throw new Error(
+              `sha256 mismatch for ${url}: expected ${expected}, got ${actual}`,
+            );
           }
           await writeAtomic(
             destination + SHASUM_SUFFIX,
@@ -190,11 +210,17 @@ async function removeOtherCopies(
   const libDir = path.join(installDir, libName);
   const versions = await readdir(libDir).catch(() => [] as string[]);
   const targets = [
-    ...versions.filter((entry) => entry !== version).map((entry) => path.join(libDir, entry)),
-    ...["", SHASUM_SUFFIX, VERIFIED_SUFFIX].map((s) => path.join(installDir, fullLibName + s)),
+    ...versions
+      .filter((entry) => entry !== version)
+      .map((entry) => path.join(libDir, entry)),
+    ...["", SHASUM_SUFFIX, VERIFIED_SUFFIX].map((s) =>
+      path.join(installDir, fullLibName + s),
+    ),
   ];
   await Promise.all(
-    targets.map((target) => rm(target, { recursive: true, force: true }).catch(() => undefined)),
+    targets.map((target) =>
+      rm(target, { recursive: true, force: true }).catch(() => undefined),
+    ),
   );
 }
 
@@ -212,7 +238,9 @@ export async function resolveLib(
   const verifySha256 = options.verifySha256 ?? false;
   const { version } = options;
   if (version !== undefined && !VERSION_PATTERN.test(version)) {
-    throw new Error(`Invalid version "${version}" for native library "${libName}"`);
+    throw new Error(
+      `Invalid version "${version}" for native library "${libName}"`,
+    );
   }
   const fullLibName = buildLocalLibName(libName, suffix);
   const installDir = resolveInstallDir(options);
@@ -239,7 +267,9 @@ export async function resolveLib(
     if (!verifySha256 || (await isValid(installedLibPath))) {
       return { path: installedLibPath, installed: true };
     }
-    installedError = new Error(`${installedLibPath} failed sha256 verification`);
+    installedError = new Error(
+      `${installedLibPath} failed sha256 verification`,
+    );
   }
 
   if (options.baseUri === undefined) {

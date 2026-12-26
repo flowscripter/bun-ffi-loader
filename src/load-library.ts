@@ -1,12 +1,14 @@
 import { dlopen, type FFIFunction, FFIType, type Library } from "bun:ffi";
 import { type LoadLibraryOptions, resolveLib } from "./lib-path.ts";
 
-type Open = <S extends Record<string, FFIFunction>>(path: string, symbols: S) => Library<S>;
+type Open = <S extends Record<string, FFIFunction>>(
+  path: string,
+  symbols: S,
+) => Library<S>;
 
-const versionSymbol = { version: { args: [], returns: FFIType.cstring } } satisfies Record<
-  string,
-  FFIFunction
->;
+const versionSymbol = {
+  version: { args: [], returns: FFIType.cstring },
+} satisfies Record<string, FFIFunction>;
 
 /** Opens the library, checking an installed copy's `version()` when a version is expected. */
 async function openChecked<S extends Record<string, FFIFunction>>(
@@ -32,7 +34,7 @@ async function openChecked<S extends Record<string, FFIFunction>>(
 }
 
 export function createLoadLibrary(open: Open) {
-  const cache = new Map<string, Promise<Library<any>>>();
+  const cache = new Map<string, Promise<unknown>>();
 
   return function loadLibrary<S extends Record<string, FFIFunction>>(
     libName: string,
@@ -41,7 +43,7 @@ export function createLoadLibrary(open: Open) {
   ): Promise<Library<S>> {
     const cached = cache.get(libName);
     if (cached) {
-      return cached;
+      return cached as Promise<Library<S>>;
     }
     const pending = (async () => {
       const lib = await openChecked(open, libName, symbols, options);
