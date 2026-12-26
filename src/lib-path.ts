@@ -36,6 +36,20 @@ export interface LoadLibraryOptions {
    */
   verifySha256?: boolean;
   /**
+   * Verify a download against the Sigstore provenance bundle `<asset>.sigstore.json` published next
+   * to the release asset, before it is installed. The bundle must verify against Sigstore's
+   * public-good trust root (bundled with this package, so no extra network access), be issued to
+   * GitHub Actions, name `repository` (`owner/name`) as its source repository and, when `workflow`
+   * (`owner/repo/.github/workflows/<file>.yml`) is set, be signed by that workflow at any ref. The
+   * library's sha256 must be one of the attested subject digests. A missing or failing bundle
+   * throws, with no fallback.
+   *
+   * The attested digest is stored as `<lib>.shasum`, so installed copies are checked offline as with
+   * `verifySha256`, which this implies and which is then ignored. The embedded asset and the
+   * `releaseDir` build are not verified.
+   */
+  verifyProvenance?: { repository: string; workflow?: string };
+  /**
    * Version of the library the caller expects, usually the calling package's bundled
    * `package.json` version. When set, the library is installed to
    * `<installDir>/<libName>/<version>/` instead of `<installDir>/`, and after a download the
@@ -78,6 +92,7 @@ export function resolveInstallDir(
 
 export const SHASUM_SUFFIX = ".shasum";
 export const VERIFIED_SUFFIX = ".verified";
+export const SIGSTORE_SUFFIX = ".sigstore.json";
 
 /** Extracts the hex sha256 digest from `sha256sum` style content (`<digest>  <name>`). */
 export function parseShasum(content: string): string {
@@ -168,7 +183,28 @@ async function download(
   url: string,
   destination: string,
   verifySha256: boolean,
+  verifyProvenance: LoadLibraryOptions["verifyProvenance"],
 ): Promise<void> {
+  if (verifyProvenance !== undefined) {
+    const bundle = await (await fetchOk(url + SIGSTORE_SUFFIX)).json();
+    const { verifyBundle } = await import("./provenance.ts");
+    const attested = verifyBundle(bundle, verifyProvenance);
+    const response = await fetchOk(url);
+    await mkdir(path.dirname(destination), { recursive: true });
+    await writeAtomic(destination, response, async (file) => {
+      const actual = await sha256File(file);
+      if (!attested.includes(actual)) {
+        throw new Error(
+          `sha256 ${actual} of ${url} is not an attested digest (${attested.join(", ")})`,
+        );
+      }
+      await writeAtomic(
+        destination + SHASUM_SUFFIX,
+        new Response(`${actual}  ${path.basename(destination)}\n`),
+      );
+    });
+    return;
+  }
   const expected = verifySha256
     ? parseShasum(await (await fetchOk(url + SHASUM_SUFFIX)).text())
     : undefined;
@@ -195,6 +231,9 @@ async function download(
 }
 
 const VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z.+_-]*$/;
+const REPOSITORY_PATTERN = /^[0-9A-Za-z_.-]+\/[0-9A-Za-z_.-]+$/;
+const WORKFLOW_PATTERN =
+  /^[0-9A-Za-z_.-]+\/[0-9A-Za-z_.-]+\/\.github\/workflows\/[0-9A-Za-z_.-]+\.ya?ml$/;
 
 /**
  * Removes the library's other version folders and its unversioned copy from the install directory.
@@ -236,12 +275,26 @@ export async function resolveLib(
   options: LoadLibraryOptions = {},
 ): Promise<ResolvedLib> {
   const verifySha256 = options.verifySha256 ?? false;
-  const { version } = options;
+  const { version, verifyProvenance } = options;
   if (version !== undefined && !VERSION_PATTERN.test(version)) {
     throw new Error(
       `Invalid version "${version}" for native library "${libName}"`,
     );
   }
+  if (verifyProvenance !== undefined) {
+    const { repository, workflow } = verifyProvenance;
+    if (!REPOSITORY_PATTERN.test(repository)) {
+      throw new Error(
+        `Invalid verifyProvenance.repository "${repository}" for native library "${libName}": expected owner/name`,
+      );
+    }
+    if (workflow !== undefined && !WORKFLOW_PATTERN.test(workflow)) {
+      throw new Error(
+        `Invalid verifyProvenance.workflow "${workflow}" for native library "${libName}": expected owner/repo/.github/workflows/<file>.yml`,
+      );
+    }
+  }
+  const verifyDigest = verifySha256 || verifyProvenance !== undefined;
   const fullLibName = buildLocalLibName(libName, suffix);
   const installDir = resolveInstallDir(options);
   const installedLibPath =
@@ -264,7 +317,7 @@ export async function resolveLib(
   candidates.push(installedLibPath);
   let installedError: Error | undefined;
   if (await Bun.file(installedLibPath).exists()) {
-    if (!verifySha256 || (await isValid(installedLibPath))) {
+    if (!verifyDigest || (await isValid(installedLibPath))) {
       return { path: installedLibPath, installed: true };
     }
     installedError = new Error(
@@ -286,8 +339,13 @@ export async function resolveLib(
   );
   candidates.push(remotePath);
   try {
-    await download(remotePath, installedLibPath, verifySha256);
-    if (verifySha256) {
+    await download(
+      remotePath,
+      installedLibPath,
+      verifySha256,
+      verifyProvenance,
+    );
+    if (verifyDigest) {
       await writeStamp(installedLibPath);
     }
   } catch (cause) {
@@ -304,7 +362,8 @@ export async function resolveLib(
  * when `releaseDir` is set), the installed copy and finally a download into the install directory.
  * With `verifySha256`, the installed copy is used only if it matches its stored `.shasum` (hashed
  * once, then trusted while its `.verified` stat stamp matches), and a download is checked against
- * the published `.shasum` before it is installed. With `version`, the installed copy lives in
+ * the published `.shasum` before it is installed. With `verifyProvenance`, a download is checked
+ * against its Sigstore bundle instead, and the attested digest is stored as its `.shasum`. With `version`, the installed copy lives in
  * `<installDir>/<libName>/<version>/`, and a download removes the library's other installed copies.
  *
  * @throws LibraryNotFoundError naming every candidate tried if the library cannot be found.
